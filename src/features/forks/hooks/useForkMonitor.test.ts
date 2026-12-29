@@ -311,10 +311,12 @@ describe('useForkMonitor scheduler delegation', () => {
   it('delegates to backend /api/fork-monitor/* in non-Electron backend mode and disables renderer setInterval', async () => {
     const setIntervalSpy = vi.spyOn(window, 'setInterval');
     vi.spyOn(backend, 'isAvailable', 'get').mockReturnValue(true);
-    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001');
+    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001/api');
 
+    const requestedUrls: string[] = [];
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
+      requestedUrls.push(url);
       if (url.endsWith('/api/fork-monitor/config')) {
         return new Response(JSON.stringify({ enabled: true }), { status: 200 });
       }
@@ -383,11 +385,13 @@ describe('useForkMonitor scheduler delegation', () => {
       expect.objectContaining({ method: 'POST' }),
     );
     expect(result.current.monitorLastSummary?.behindCount).toBe(1);
+    expect(requestedUrls.length).toBeGreaterThan(0);
+    expect(requestedUrls.every((url) => !url.includes('/api/api/'))).toBe(true);
   });
 
   it('returns failure without forging nextRunAt or showing settings-saved when backend PUT /api/fork-monitor/config fails', async () => {
     vi.spyOn(backend, 'isAvailable', 'get').mockReturnValue(true);
-    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001');
+    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001/api');
 
     let putMode: 'ok' | 'http500' | 'network' = 'ok';
     let putCalls = 0;
@@ -480,7 +484,7 @@ describe('useForkMonitor scheduler delegation', () => {
 
   it('surfaces error feedback when backend POST /api/fork-monitor/run-now fails', async () => {
     vi.spyOn(backend, 'isAvailable', 'get').mockReturnValue(true);
-    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001');
+    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001/api');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
@@ -584,7 +588,7 @@ describe('useForkMonitor scheduler delegation', () => {
     expect(putCalls).toBe(0);
 
     isAvailable.mockReturnValue(true);
-    backendUrl.mockReturnValue('http://127.0.0.1:3001');
+    backendUrl.mockReturnValue('http://127.0.0.1:3001/api');
     rerender();
 
     await waitFor(() => {
@@ -594,7 +598,7 @@ describe('useForkMonitor scheduler delegation', () => {
 
   it('returns invalid_response without forging nextRunAt when backend config PUT returns 200 HTML', async () => {
     vi.spyOn(backend, 'isAvailable', 'get').mockReturnValue(true);
-    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001');
+    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001/api');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -653,7 +657,7 @@ describe('useForkMonitor scheduler delegation', () => {
 
   it('returns invalid_response when backend POST /api/fork-monitor/run-now returns 200 with non-JSON body', async () => {
     vi.spyOn(backend, 'isAvailable', 'get').mockReturnValue(true);
-    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001');
+    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001/api');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
@@ -706,7 +710,7 @@ describe('useForkMonitor scheduler delegation', () => {
 
   it('returns invalid_response when backend POST /api/fork-monitor/run-now returns 200 with an empty object', async () => {
     vi.spyOn(backend, 'isAvailable', 'get').mockReturnValue(true);
-    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001');
+    vi.spyOn(backend, 'backendUrl', 'get').mockReturnValue('http://127.0.0.1:3001/api');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);

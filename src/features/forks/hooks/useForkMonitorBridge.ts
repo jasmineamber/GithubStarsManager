@@ -417,7 +417,9 @@ export const syncBackendForkMonitorConfig = async (
     return { ok: false, errorCode: 'backend_unavailable' };
   }
   try {
-    const response = await fetch(`${backend.backendUrl}/api/fork-monitor/config`, {
+    // backend.backendUrl is normalized by normalizeBackendUrl() and already ends
+    // with `/api`; appending `/api/...` again would request `/api/api/...` (404).
+    const response = await fetch(`${backend.backendUrl}/fork-monitor/config`, {
       method: 'PUT',
       headers: buildBackendHeaders(true),
       body: JSON.stringify({
@@ -478,7 +480,7 @@ export const fetchBackendForkMonitorStatus =
   async (): Promise<BackendForkMonitorStatusResponse | null> => {
     if (!backend.backendUrl || shouldBypassBackend() || !backend.isAvailable) return null;
     try {
-      const response = await fetch(`${backend.backendUrl}/api/fork-monitor/status`, {
+      const response = await fetch(`${backend.backendUrl}/fork-monitor/status`, {
         method: 'GET',
         headers: buildBackendHeaders(false),
       });
@@ -497,7 +499,7 @@ export const triggerBackendForkMonitorRunNow = async (): Promise<
     return { ok: false, errorCode: 'backend_unavailable' };
   }
   try {
-    const response = await fetch(`${backend.backendUrl}/api/fork-monitor/run-now`, {
+    const response = await fetch(`${backend.backendUrl}/fork-monitor/run-now`, {
       method: 'POST',
       headers: buildBackendHeaders(true),
     });

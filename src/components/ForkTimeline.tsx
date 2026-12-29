@@ -123,7 +123,7 @@ export const ForkTimeline: React.FC = () => {
     runHygieneCleanup,
     cancelHygieneCleanup,
     handleRunWorkflow,
-  } = useForkTimelineActions();
+  } = useForkTimelineActions({ isViewActive });
 
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(20);
