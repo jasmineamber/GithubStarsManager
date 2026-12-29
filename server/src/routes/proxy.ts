@@ -195,14 +195,62 @@ router.post(
   createGitHubSearchHandler('search/repositories', 'GitHub search repositories proxy error'),
 );
 
-// POST /api/proxy/github/*
-router.post(/^\/api\/proxy\/github\/(.*)/, async (req, res) => {
-  try {
-    const rawPath = (req.params as Record<string, string>)[0];
-    const githubPath = Array.isArray(rawPath) ? rawPath.join('/') : (rawPath ?? '');
+/**
+ * Validate a client-supplied GitHub REST path and return the raw segments to
+ * forward.
+ *
+ * Each segment is decoded once for validation so percent-encoded traversal
+ * attempts (`%2e%2e`, `%5c`, `%00`) cannot slip past the check. After decoding,
+ * the value is treated as if it were a path: any part equal to `.` or `..`, or
+ * any backslash/NUL, rejects the path. This blocks `%2e%2e%2fsecret` (which
+ * decodes to `../secret`) while still allowing legitimate encoded branch
+ * separators such as `release%2F1.0`.
+ *
+ * The original (still percent-encoded) segments are returned unchanged because
+ * decoding and re-encoding would corrupt GitHub Compare refs:
+ * `owner:branch...owner:branch` contains a literal `:`, and branches with
+ * slashes arrive as `release%2F1.0`. GitHub's REST API accepts those standard
+ * percent-encodings as-is. Compare refs legitimately contain `...` inside one
+ * segment, so only whole-path-segment dot segments are rejected rather than
+ * any `..` substring. Returns `null` when the path must be rejected.
+ */
+function resolveGitHubProxySegments(rawPath: string): string[] | null {
+  if (typeof rawPath !== 'string') return null;
+  const trimmed = rawPath.replace(/^\/+/, '');
+  if (trimmed.includes('\\') || trimmed.includes('\0')) return null;
+  const segments: string[] = [];
+  for (const rawSegment of trimmed.split('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawSegment);
+    } catch {
+      return null;
+    }
+    if (decoded.includes('\\') || decoded.includes('\0')) return null;
+    if (decoded.split('/').some((part) => part === '.' || part === '..')) return null;
+    segments.push(rawSegment);
+  }
+  return segments;
+}
 
-    // Prevent path traversal
-    if (typeof githubPath !== 'string' || githubPath.includes('..') || githubPath.includes('\\')) {
+// POST /api/proxy/github/*
+// The pattern intentionally has no capture group: Express percent-decodes
+// captured params before the handler runs, which would both alter encoded
+// branch refs (`%2F` -> `/`) and reject malformed escapes with a bare 400
+// instead of the structured INVALID_TARGET_PATH response below.
+router.post(/^\/api\/proxy\/github\/.*/, async (req, res) => {
+  try {
+    // Read the path from the raw request URL instead of `req.params`: Express
+    // percent-decodes route params, which would turn a `%2F` inside a branch
+    // ref into a path separator and change what gets forwarded to GitHub.
+    const requestPath = req.url.split('?')[0];
+    const githubPath = requestPath.startsWith('/api/proxy/github/')
+      ? requestPath.slice('/api/proxy/github/'.length)
+      : '';
+
+    // Prevent path traversal without rejecting valid GitHub Compare refs (`...`).
+    const safeSegments = resolveGitHubProxySegments(githubPath);
+    if (safeSegments === null) {
       res.status(400).json({ error: 'Invalid target path', code: 'INVALID_TARGET_PATH' });
       return;
     }
@@ -211,11 +259,7 @@ router.post(/^\/api\/proxy\/github\/(.*)/, async (req, res) => {
     const token = resolveGitHubToken(res);
     if (token === null) return;
 
-    const cleanPath = githubPath.replace(/^\/+/, '');
-    const safeSegments = cleanPath
-      .split('/')
-      .map((seg) => encodeURIComponent(seg))
-      .join('/');
+    const safePath = safeSegments.join('/');
 
     const searchParams = new URL(req.url, 'http://localhost').searchParams;
     const safeSearchParams = new URLSearchParams();
@@ -226,7 +270,7 @@ router.post(/^\/api\/proxy\/github\/(.*)/, async (req, res) => {
     }
     const safeQuery = safeSearchParams.toString() ? `?${safeSearchParams.toString()}` : '';
 
-    const targetUrl = `https://api.github.com/${safeSegments}${safeQuery}`;
+    const targetUrl = `https://api.github.com/${safePath}${safeQuery}`;
 
     let parsedUrl: URL;
     try {

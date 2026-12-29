@@ -253,6 +253,72 @@ describe('GitHub proxy routes', () => {
     );
   });
 
+  it('forwards GitHub Compare paths that contain a triple-dot ref separator', async () => {
+    const app = createTestApp();
+
+    await request(app)
+      .post(
+        '/api/proxy/github/repos/jasmineamber/PiliPlus/compare/bggRGjQaUbCoE:main...jasmineamber:main',
+      )
+      .send({ method: 'GET' })
+      .expect(200, { ok: true });
+
+    expect(proxyRequestMock).toHaveBeenCalledOnce();
+    const options = proxyRequestMock.mock.calls[0][0];
+    expect(options.url).toBe(
+      'https://api.github.com/repos/jasmineamber/PiliPlus/compare/bggRGjQaUbCoE:main...jasmineamber:main',
+    );
+    expect(options.method).toBe('GET');
+  });
+
+  it('keeps percent-encoded branch slashes inside Compare refs', async () => {
+    const app = createTestApp();
+
+    await request(app)
+      .post('/api/proxy/github/repos/octocat/hello/compare/octocat:release%2F1.0...octocat:main')
+      .send({ method: 'GET' })
+      .expect(200, { ok: true });
+
+    expect(proxyRequestMock.mock.calls[0][0].url).toBe(
+      'https://api.github.com/repos/octocat/hello/compare/octocat:release%2F1.0...octocat:main',
+    );
+  });
+
+  it.each([
+    ['literal parent segment', '/api/proxy/github/repos/octocat/../secret'],
+    ['percent-encoded parent segment', '/api/proxy/github/repos/octocat/%2e%2e/secret'],
+    ['percent-encoded single-dot segment', '/api/proxy/github/repos/octocat/%2e/secret'],
+    [
+      'parent segment hidden behind an encoded slash',
+      '/api/proxy/github/repos/octocat/%2e%2e%2fsecret',
+    ],
+    ['encoded backslash', '/api/proxy/github/repos/octocat/%5csecret'],
+    ['encoded NUL byte', '/api/proxy/github/repos/octocat/a%00b'],
+    ['malformed percent encoding', '/api/proxy/github/repos/octocat/%E0%A4%A'],
+  ])('rejects traversal-style paths (%s) with 400 INVALID_TARGET_PATH', async (_label, path) => {
+    const app = createTestApp();
+
+    await request(app).post(path).send({ method: 'GET' }).expect(400, {
+      error: 'Invalid target path',
+      code: 'INVALID_TARGET_PATH',
+    });
+
+    expect(proxyRequestMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps an encoded slash inside a branch-like segment instead of treating it as a dot segment', async () => {
+    const app = createTestApp();
+
+    await request(app)
+      .post('/api/proxy/github/repos/octocat/hello/contents/a%2fb')
+      .send({ method: 'GET' })
+      .expect(200, { ok: true });
+
+    expect(proxyRequestMock.mock.calls[0][0].url).toBe(
+      'https://api.github.com/repos/octocat/hello/contents/a%2fb',
+    );
+  });
+
   it('forwards body.query_params through the dedicated repositories search route', async () => {
     const app = createTestApp();
 

@@ -141,7 +141,20 @@ const getUpstreamDefaultBranch = (fork: ForkRepo): string | undefined =>
   fork.parent?.default_branch?.trim() || fork.source?.default_branch?.trim() || undefined;
 
 /** Owns ForkTimeline's remote GitHub workflows while the view remains presentational. */
-export const useForkTimelineActions = () => {
+export interface UseForkTimelineActionsOptions {
+  /**
+   * Whether the (kept-alive) Forks view is currently visible. Auto-loading on
+   * first entry is gated on this so a hidden, kept-alive view never fetches in
+   * the background. Defaults to false so the hook stays side-effect free when
+   * used outside the ForkTimeline view (for example in isolated hook tests);
+   * ForkTimeline always passes its live keep-alive state explicitly.
+   */
+  isViewActive?: boolean;
+}
+
+export const useForkTimelineActions = ({
+  isViewActive = false,
+}: UseForkTimelineActionsOptions = {}) => {
   const state = useAppStore(useShallow(selectForkTimelineState));
   const { setForkIsRefreshing } = state;
   const { toast, confirm } = useDialog();
@@ -287,6 +300,7 @@ export const useForkTimelineActions = () => {
     });
   }, [state.forks]);
   const [loadedForkOwners, setLoadedForkOwners] = useState<Set<string>>(new Set());
+  const autoLoadAttemptedOwnersRef = useRef<Set<string>>(new Set());
   const [syncModal, setSyncModal] = useState<SyncModalState>({
     isOpen: false,
     forkId: null,
@@ -331,6 +345,7 @@ export const useForkTimelineActions = () => {
   useEffect(() => {
     setSelectedForkOwner(personalOwnerLogin);
     setLoadedForkOwners(new Set());
+    autoLoadAttemptedOwnersRef.current = new Set();
   }, [personalOwnerLogin]);
 
   const authSessionIdentity = `${state.githubToken ?? ''}\u0000${state.user?.id ?? ''}`;
@@ -1302,11 +1317,42 @@ export const useForkTimelineActions = () => {
         .forks.some(
           (fork) => fork.fork === true && isSameGitHubLogin(fork.owner.login, ownerLogin),
         );
-      if (!hasCachedOwnerForks && !loadedForkOwners.has(ownerLogin))
+      if (!hasCachedOwnerForks && !loadedForkOwners.has(ownerLogin)) {
+        // This explicit owner switch already owns the load; mark it so the
+        // first-activation effect does not fire a second request if it fails.
+        autoLoadAttemptedOwnersRef.current.add(ownerLogin);
         void loadForksForOwner(ownerLogin);
+      }
     },
     [loadedForkOwners, loadForksForOwner],
   );
+
+  // The Forks view is mounted lazily and kept alive afterwards: without this,
+  // opening `#/forks` on a fresh browser shows an empty list (0 forks) until
+  // the user finds and clicks the Refresh button. Once the view is actually
+  // visible and the active owner has no cached forks, pull that owner's forks
+  // automatically a single time. Attempts are tracked per owner so failures
+  // do not loop; the manual Refresh button remains the explicit retry path.
+  useEffect(() => {
+    if (!isViewActive) return;
+    if (!state.githubToken || !activeForkOwner) return;
+    if (ownerForks.length > 0) return;
+    if (refreshRequestRef.current) return;
+    if (autoLoadAttemptedOwnersRef.current.has(activeForkOwner)) return;
+    autoLoadAttemptedOwnersRef.current.add(activeForkOwner);
+    void loadForksForOwner(activeForkOwner);
+    return () => {
+      // React StrictMode runs effects twice in development. If the initial
+      // attempt was torn down (aborted) before it could settle, forget it so
+      // the remounted effect can load instead of staying empty. A manual
+      // cancel clears refreshRequestRef first, so it is not treated as such.
+      const pending = refreshRequestRef.current;
+      if (pending?.controller.signal.aborted) {
+        if (refreshRequestRef.current === pending) refreshRequestRef.current = null;
+        autoLoadAttemptedOwnersRef.current.delete(activeForkOwner);
+      }
+    };
+  }, [isViewActive, state.githubToken, activeForkOwner, ownerForks.length, loadForksForOwner]);
 
   const toggleWorkflows = useCallback(
     (forkId: number) => {

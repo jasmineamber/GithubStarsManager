@@ -183,18 +183,17 @@ describe('ForkTimeline 100-fork refresh benchmark', () => {
     // Ensure real GitHubApiService is used
     expect(GitHubApiService).toBeDefined();
 
-    const { rerender } = render(<ForkTimeline />);
-    await screen.findByRole('button', { name: 'Refresh' });
-
-    // First refresh (cold cache: no parent metadata yet)
+    // Opening the Forks view with an empty cache auto-loads the first owner's
+    // forks, which is the cold-cache refresh measured here.
     const firstStart = performance.now();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    const { rerender } = render(<ForkTimeline />);
     await waitFor(
       () => {
         expect(toastMock).toHaveBeenCalledTimes(1);
       },
       { timeout: 15_000 },
     );
+    await screen.findByRole('button', { name: 'Refresh' });
     const firstDurationMs = Math.round((performance.now() - firstStart) * 100) / 100;
     const firstMetrics = {
       peakInFlight,

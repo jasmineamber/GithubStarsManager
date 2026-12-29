@@ -19,6 +19,7 @@ import { useAppStore } from '../store/useAppStore';
 import { GitHubApiService } from '../services/githubApi';
 import type { ForkRepo, ForkSyncCheckResult } from '../types';
 import { createEmptyRiskSignals } from '../features/forks/application/forkSyncClassification';
+import { KeepAliveViewActiveContext } from '../hooks/useKeepAliveViewActive';
 
 const makeSyncResult = (
   status: ForkSyncCheckResult['status'],
@@ -195,8 +196,6 @@ describe('ForkTimeline owner filtering', () => {
 
     render(<ForkTimeline />);
 
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
-
     await waitFor(() => {
       expect(storeState.forks).toHaveLength(1);
     });
@@ -204,6 +203,94 @@ describe('ForkTimeline owner filtering', () => {
       id: personalFork.id,
       full_name: personalFork.full_name,
       owner: { login: 'tamina' },
+    });
+  });
+
+  it('auto-loads the active owner forks on first view activation when the cache is empty', async () => {
+    storeState.forks = [];
+    const getUserForks = vi.fn().mockResolvedValue([personalFork]);
+    MockGitHubApiService.mockImplementation(function () {
+      return {
+        getUserOrganizations: vi.fn().mockResolvedValue([]),
+        getUserForks,
+        getOrganizationForks: vi.fn().mockResolvedValue([]),
+        getCurrentUser: vi.fn().mockResolvedValue(storeState.user),
+        checkForkSyncNeeded: vi.fn().mockResolvedValue(makeSyncResult('identical')),
+      } as unknown as GitHubApiService;
+    });
+
+    render(<ForkTimeline />);
+
+    await waitFor(() => {
+      expect(getUserForks).toHaveBeenCalledOnce();
+      expect(storeState.forks).toHaveLength(1);
+    });
+    expect(storeState.forks[0].full_name).toBe(personalFork.full_name);
+  });
+
+  it('does not auto-load again on re-render once forks are cached or an attempt was made', async () => {
+    storeState.forks = [];
+    const getUserForks = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('rate limited'))
+      .mockResolvedValue([personalFork]);
+    MockGitHubApiService.mockImplementation(function () {
+      return {
+        getUserOrganizations: vi.fn().mockResolvedValue([]),
+        getUserForks,
+        getOrganizationForks: vi.fn().mockResolvedValue([]),
+        getCurrentUser: vi.fn().mockResolvedValue(storeState.user),
+        checkForkSyncNeeded: vi.fn().mockResolvedValue(makeSyncResult('identical')),
+      } as unknown as GitHubApiService;
+    });
+
+    const { rerender } = render(<ForkTimeline />);
+    await waitFor(() => {
+      expect(getUserForks).toHaveBeenCalledOnce();
+      expect(storeState.forkIsRefreshing).toBe(false);
+    });
+    // Failed auto-load must not become a retry loop on subsequent renders.
+    rerender(<ForkTimeline />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getUserForks).toHaveBeenCalledOnce();
+
+    // An explicit manual refresh still works after an auto-load failure.
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => {
+      expect(getUserForks).toHaveBeenCalledTimes(2);
+      expect(storeState.forks).toHaveLength(1);
+    });
+  });
+
+  it('does not auto-load while the kept-alive Forks view is inactive', async () => {
+    storeState.forks = [];
+    const getUserForks = vi.fn().mockResolvedValue([personalFork]);
+    MockGitHubApiService.mockImplementation(function () {
+      return {
+        getUserOrganizations: vi.fn().mockResolvedValue([]),
+        getUserForks,
+        getOrganizationForks: vi.fn().mockResolvedValue([]),
+        getCurrentUser: vi.fn().mockResolvedValue(storeState.user),
+        checkForkSyncNeeded: vi.fn().mockResolvedValue(makeSyncResult('identical')),
+      } as unknown as GitHubApiService;
+    });
+
+    const { rerender } = render(
+      <KeepAliveViewActiveContext value={false}>
+        <ForkTimeline />
+      </KeepAliveViewActiveContext>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getUserForks).not.toHaveBeenCalled();
+
+    rerender(
+      <KeepAliveViewActiveContext value>
+        <ForkTimeline />
+      </KeepAliveViewActiveContext>,
+    );
+    await waitFor(() => {
+      expect(getUserForks).toHaveBeenCalledOnce();
+      expect(storeState.forks).toHaveLength(1);
     });
   });
 
@@ -233,7 +320,6 @@ describe('ForkTimeline owner filtering', () => {
     });
 
     const { rerender } = render(<ForkTimeline />);
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
     await waitFor(() => {
       expect(storeState.forks).toHaveLength(1);
@@ -267,7 +353,6 @@ describe('ForkTimeline owner filtering', () => {
     });
 
     render(<ForkTimeline />);
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
     await waitFor(() => {
       expect(storeState.forks).toHaveLength(1);
@@ -398,8 +483,11 @@ describe('ForkTimeline owner filtering', () => {
     expect(document.querySelectorAll('[data-context-sidebar="forks"]')).toHaveLength(1);
     const sidebar = screen.getByRole('complementary', { name: '复刻' });
     expect(within(sidebar).queryByText('上游仓库')).not.toBeInTheDocument();
-    expect(await screen.findByText('没有Fork仓库')).toBeInTheDocument();
     expect(screen.queryAllByText('仓库分类')).toHaveLength(0);
+    // The empty cache triggers the first-activation auto-load, which fills the
+    // list from GitHub without unmounting the route-scoped sidebar.
+    expect(await screen.findByText('personal-fork')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-context-sidebar="forks"]')).toHaveLength(1);
   });
 
   it('preserves the Workflows visible noun label on ForkCard when expanded', async () => {
@@ -477,7 +565,6 @@ describe('ForkTimeline async session and sync contracts', () => {
     });
 
     const { rerender } = render(<ForkTimeline />);
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     await waitFor(() => expect(getUserForks).toHaveBeenCalledOnce());
 
     const originalUser = storeState.user;
@@ -1085,7 +1172,6 @@ describe('ForkTimeline bounded sync worker pool and batched state', () => {
     });
 
     render(<ForkTimeline />);
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
     await waitFor(() => {
       expect(pendingResolvers.length).toBe(5);
@@ -1179,7 +1265,6 @@ describe('ForkTimeline bounded sync worker pool and batched state', () => {
     });
 
     render(<ForkTimeline />);
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith(expect.stringContaining('25'), 'success');
@@ -1233,7 +1318,6 @@ describe('ForkTimeline bounded sync worker pool and batched state', () => {
     });
 
     const { rerender } = render(<ForkTimeline />);
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
     await waitFor(() => {
       expect(observedSignals.length).toBe(5);

@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/amintacccp/github-stars-manager-fullstack:${IMAGE_TAG:-latest}
+    image: ghcr.io/jasmineamber/github-stars-manager-fullstack:${IMAGE_TAG:-latest}
     ports:
       - '8080:3000'
     environment:
